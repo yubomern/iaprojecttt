@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEXUS — Industrial RF/WiFi Anomaly Detection</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&family=Exo+2:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:       #060a0f;
+  --panel:    #0b1118;
+  --border:   #1a2535;
+  --border2:  #243040;
+  --cyan:     #00e5ff;
+  --cyan2:    #00b4cc;
+  --green:    #39ff84;
+  --amber:    #ffb300;
+  --red:      #ff3d5a;
+  --purple:   #b04aff;
+  --text:     #c8d8e8;
+  --muted:    #5a7a9a;
+  --glow-c:   0 0 12px rgba(0,229,255,0.4);
+  --glow-g:   0 0 12px rgba(57,255,132,0.4);
+  --glow-r:   0 0 12px rgba(255,61,90,0.5);
+  --font-mono: 'Share Tech Mono', monospace;
+  --font-ui:   'Rajdhani', sans-serif;
+  --font-body: 'Exo 2', sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-body); overflow-x: hidden; }
+
+/* Scanline overlay */
+body::before {
+  content: '';
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+}
+
+/* ── Layout ── */
+.shell { display: grid; grid-template-rows: 52px 1fr; grid-template-columns: 220px 1fr; height: 100vh; }
+.topbar { grid-column: 1/-1; display: flex; align-items: center; gap: 16px; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.sidebar { border-right: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; padding: 16px 0; overflow-y: auto; }
+.main { overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+
+/* ── Topbar ── */
+.logo { font-family: var(--font-mono); font-size: 18px; color: var(--cyan); letter-spacing: 4px; text-shadow: var(--glow-c); }
+.logo span { color: var(--muted); font-size: 11px; letter-spacing: 2px; display: block; margin-top: -2px; }
+.topbar-stats { display: flex; gap: 24px; margin-left: auto; }
+.tstat { text-align: right; font-family: var(--font-ui); font-size: 12px; color: var(--muted); }
+.tstat strong { display: block; font-size: 18px; font-weight: 700; color: var(--cyan); font-family: var(--font-mono); }
+.tstat.alert strong { color: var(--red); text-shadow: var(--glow-r); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: var(--glow-g); animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+/* ── Sidebar ── */
+.nav-section { padding: 0 12px 8px; font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; margin-top: 16px; }
+.nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 16px; cursor: pointer; font-family: var(--font-ui); font-size: 14px; font-weight: 500; color: var(--muted); transition: all .2s; border-left: 2px solid transparent; }
+.nav-item:hover { color: var(--text); background: rgba(0,229,255,0.04); }
+.nav-item.active { color: var(--cyan); border-left-color: var(--cyan); background: rgba(0,229,255,0.06); }
+.nav-icon { width: 16px; opacity: 0.7; }
+
+/* ── Panels ── */
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 16px; }
+.panel-title { font-family: var(--font-mono); font-size: 11px; color: var(--cyan); letter-spacing: 2px; text-transform: uppercase; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+.panel-title::after { content:''; flex:1; height:1px; background: linear-gradient(to right, var(--border2), transparent); }
+
+/* ── KPI grid ── */
+.kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 14px 16px; position: relative; overflow: hidden; }
+.kpi::before { content:''; position:absolute; top:0; left:0; right:0; height:2px; background: var(--cyan); opacity:.5; }
+.kpi.warn::before { background: var(--amber); }
+.kpi.danger::before { background: var(--red); }
+.kpi.good::before { background: var(--green); }
+.kpi-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; }
+.kpi-value { font-family: var(--font-mono); font-size: 28px; font-weight: 400; color: var(--cyan); margin: 4px 0 2px; }
+.kpi.warn .kpi-value { color: var(--amber); text-shadow: 0 0 10px rgba(255,179,0,0.4); }
+.kpi.danger .kpi-value { color: var(--red); text-shadow: var(--glow-r); }
+.kpi.good .kpi-value { color: var(--green); text-shadow: var(--glow-g); }
+.kpi-sub { font-size: 11px; color: var(--muted); font-family: var(--font-body); }
+
+/* ── Charts row ── */
+.charts-row { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+.chart-wrap { position: relative; width: 100%; }
+canvas { width: 100% !important; }
+
+/* ── Alert Feed ── */
+.alert-feed { display: flex; flex-direction: column; gap: 6px; max-height: 380px; overflow-y: auto; }
+.alert-item { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 3px; border: 1px solid var(--border); font-size: 13px; animation: slideIn .3s ease; position: relative; cursor: pointer; transition: opacity .3s; }
+.alert-item.acked { opacity: 0.35; }
+@keyframes slideIn { from{ transform:translateX(-8px); opacity:0 } to{ transform:none; opacity:1 } }
+.alert-item.critical { border-left: 3px solid var(--red); background: rgba(255,61,90,0.06); }
+.alert-item.warning  { border-left: 3px solid var(--amber); background: rgba(255,179,0,0.05); }
+.alert-item.info     { border-left: 3px solid var(--cyan); background: rgba(0,229,255,0.04); }
+.alert-badge { font-family: var(--font-mono); font-size: 10px; padding: 2px 6px; border-radius: 2px; text-transform: uppercase; flex-shrink: 0; margin-top: 1px; }
+.badge-critical { background: rgba(255,61,90,0.2); color: var(--red); }
+.badge-warning  { background: rgba(255,179,0,0.18); color: var(--amber); }
+.badge-info     { background: rgba(0,229,255,0.15); color: var(--cyan); }
+.alert-content { flex: 1; }
+.alert-device { font-family: var(--font-mono); font-size: 11px; color: var(--cyan); }
+.alert-type { font-family: var(--font-ui); font-size: 14px; font-weight: 600; color: var(--text); text-transform: capitalize; }
+.alert-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.alert-score { font-family: var(--font-mono); font-size: 22px; font-weight: 400; flex-shrink: 0; }
+.score-critical { color: var(--red); }
+.score-warning  { color: var(--amber); }
+.score-info     { color: var(--cyan); }
+.ack-btn { font-size: 10px; font-family: var(--font-mono); padding: 2px 7px; border-radius: 2px; border: 1px solid var(--border2); background: transparent; color: var(--muted); cursor: pointer; transition: all .2s; }
+.ack-btn:hover { border-color: var(--green); color: var(--green); }
+
+/* ── Device Grid ── */
+.device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.device-card { border: 1px solid var(--border); border-radius: 4px; padding: 12px; font-family: var(--font-ui); transition: border-color .3s; }
+.device-card.anomaly { border-color: var(--red); box-shadow: 0 0 12px rgba(255,61,90,0.15); animation: flicker .8s ease infinite; }
+@keyframes flicker { 0%,100%{opacity:1} 50%{opacity:0.85} }
+.device-card.normal { border-color: var(--border); }
+.dev-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.dev-id { font-family: var(--font-mono); font-size: 12px; color: var(--cyan); }
+.dev-dot { width: 8px; height: 8px; border-radius: 50%; }
+.dev-dot.ok { background: var(--green); box-shadow: var(--glow-g); }
+.dev-dot.bad { background: var(--red); box-shadow: var(--glow-r); }
+.dev-metric { display: flex; justify-content: space-between; font-size: 12px; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.03); }
+.dev-metric:last-child { border: none; }
+.dev-metric span:first-child { color: var(--muted); }
+.dev-metric span:last-child { font-family: var(--font-mono); color: var(--text); }
+
+/* ── Inject Controls ── */
+.inject-panel { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.inject-btn { font-family: var(--font-mono); font-size: 12px; padding: 7px 14px; border-radius: 3px; border: 1px solid var(--border2); background: transparent; color: var(--muted); cursor: pointer; text-transform: uppercase; letter-spacing: 1px; transition: all .2s; }
+.inject-btn:hover { color: var(--text); border-color: var(--text); }
+.inject-btn.active-btn { background: rgba(255,61,90,0.15); border-color: var(--red); color: var(--red); box-shadow: var(--glow-r); }
+.inject-btn.type-btn.selected { border-color: var(--amber); color: var(--amber); background: rgba(255,179,0,0.1); }
+.separator { width: 1px; height: 24px; background: var(--border2); }
+.inject-label { font-family: var(--font-mono); font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+
+/* ── Feature Importance ── */
+.feat-bar { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.feat-name { font-family: var(--font-mono); font-size: 11px; color: var(--muted); width: 115px; flex-shrink: 0; }
+.feat-track { flex: 1; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.feat-fill { height: 100%; background: linear-gradient(to right, var(--cyan2), var(--cyan)); border-radius: 3px; transition: width .5s ease; }
+.feat-val { font-family: var(--font-mono); font-size: 11px; color: var(--cyan); width: 40px; text-align: right; }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ── Model status ── */
+.model-status { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; padding: 6px 12px; border-radius: 3px; border: 1px solid var(--border); }
+.model-status.ready { border-color: var(--green); color: var(--green); background: rgba(57,255,132,0.06); }
+.model-status.loading { border-color: var(--amber); color: var(--amber); background: rgba(255,179,0,0.06); }
+.spin { animation: spin 1s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── View tabs ── */
+.view { display: none; }
+.view.active { display: block; }
+.bottom-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- Topbar -->
+  <header class="topbar">
+    <div class="status-dot" id="statusDot"></div>
+    <div class="logo">NEXUS <span>INDUSTRIAL ANOMALY DETECTION v2.4</span></div>
+    <div class="topbar-stats">
+      <div class="tstat"><strong id="t-readings">—</strong>READINGS</div>
+      <div class="tstat alert"><strong id="t-alerts">—</strong>ALERTS</div>
+      <div class="tstat"><strong id="t-devices">—</strong>DEVICES</div>
+      <div id="modelStatusBadge" class="model-status loading"><span class="spin">⟳</span> TRAINING MODELS</div>
+    </div>
+  </header>
+
+  <!-- Sidebar -->
+  <nav class="sidebar">
+    <div class="nav-section">Views</div>
+    <div class="nav-item active" onclick="showView('dashboard', this)"><span class="nav-icon">⬡</span> Dashboard</div>
+    <div class="nav-item" onclick="showView('alerts', this)"><span class="nav-icon">⚠</span> Alert Feed</div>
+    <div class="nav-item" onclick="showView('devices', this)"><span class="nav-icon">◈</span> Devices</div>
+    <div class="nav-item" onclick="showView('model', this)"><span class="nav-icon">◉</span> Model Info</div>
+
+    <div class="nav-section" style="margin-top:auto">Inject Anomaly</div>
+    <div style="padding: 8px 12px; display:flex; flex-direction:column; gap:6px;">
+      <button class="inject-btn" id="injectToggle" onclick="toggleInject()">▶ INJECT OFF</button>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;">
+        <button class="inject-btn type-btn selected" onclick="setType('interference',this)">Interfere</button>
+        <button class="inject-btn type-btn" onclick="setType('hardware_failure',this)">HW Fail</button>
+        <button class="inject-btn type-btn" onclick="setType('intrusion',this)">Intrusion</button>
+        <button class="inject-btn type-btn" onclick="setType('rf_pollution',this)">RF Pollut.</button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main -->
+  <main class="main">
+
+    <!-- DASHBOARD VIEW -->
+    <div id="view-dashboard" class="view active">
+      <div class="kpi-grid">
+        <div class="kpi" id="kpi-readings"><div class="kpi-label">Total Readings</div><div class="kpi-value" id="k-total">—</div><div class="kpi-sub">all sensors</div></div>
+        <div class="kpi good" id="kpi-anomalies"><div class="kpi-label">Anomalies (recent)</div><div class="kpi-value" id="k-anom">—</div><div class="kpi-sub">last 50 readings</div></div>
+        <div class="kpi" id="kpi-rssi"><div class="kpi-label">Avg RSSI</div><div class="kpi-value" id="k-rssi">—</div><div class="kpi-sub">dBm</div></div>
+        <div class="kpi" id="kpi-latency"><div class="kpi-label">Avg Latency</div><div class="kpi-value" id="k-lat">—</div><div class="kpi-sub">ms</div></div>
+        <div class="kpi warn" id="kpi-alerts-open"><div class="kpi-label">Open Alerts</div><div class="kpi-value" id="k-open">—</div><div class="kpi-sub">unacknowledged</div></div>
+      </div>
+
+      <div class="charts-row">
+        <div class="panel">
+          <div class="panel-title">Signal Intelligence — RSSI / SNR / Anomaly Score</div>
+          <div class="chart-wrap"><canvas id="signalChart" height="140"></canvas></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">Anomaly Distribution</div>
+          <div class="chart-wrap"><canvas id="donutChart" height="180"></canvas></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Recent Alerts</div>
+        <div class="alert-feed" id="alertFeedDash"></div>
+      </div>
+    </div>
+
+    <!-- ALERTS VIEW -->
+    <div id="view-alerts" class="view">
+      <div class="panel">
+        <div class="panel-title">Full Alert Feed <span style="margin-left:auto;font-size:11px;color:var(--muted)">Click row to acknowledge</span></div>
+        <div class="alert-feed" style="max-height:70vh" id="alertFeedFull"></div>
+      </div>
+    </div>
+
+    <!-- DEVICES VIEW -->
+    <div id="view-devices" class="view">
+      <div class="panel">
+        <div class="panel-title">Live Device Status</div>
+        <div class="device-grid" id="deviceGrid"></div>
+      </div>
+    </div>
+
+    <!-- MODEL VIEW -->
+    <div id="view-model" class="view">
+      <div class="bottom-row">
+        <div class="panel">
+          <div class="panel-title">Feature Importances — Random Forest</div>
+          <div id="featImportances"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">Ensemble Models</div>
+          <div id="modelMeta" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);line-height:1.9"></div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:0">
+        <div class="panel-title">Classification Report — Training Data</div>
+        <div id="classReport" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);overflow-x:auto"></div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+let currentView = 'dashboard';
+let injectActive = false;
+let injectType = 'interference';
+let signalChart, donutChart;
+let alertsData = [];
+const deviceLatest = {};
+
+// ── Chart defaults ─────────────────────────────────────────────────────────
+Chart.defaults.color = '#5a7a9a';
+Chart.defaults.borderColor = '#1a2535';
+Chart.defaults.font.family = "'Share Tech Mono', monospace";
+Chart.defaults.font.size = 11;
+
+// ── Signal Chart ───────────────────────────────────────────────────────────
+function initSignalChart() {
+  const ctx = document.getElementById('signalChart').getContext('2d');
+  signalChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label: 'RSSI (dBm)', data: [], borderColor: '#00e5ff', borderWidth: 1.5, pointRadius: 0, tension: 0.4, fill: false },
+        { label: 'SNR (dB)', data: [], borderColor: '#39ff84', borderWidth: 1.5, pointRadius: 0, tension: 0.4, fill: false },
+        { label: 'Anomaly Score', data: [], borderColor: '#ff3d5a', borderWidth: 1.5, pointRadius: 0, tension: 0.2, fill: false, yAxisID: 'y2' },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { boxWidth: 10, padding: 14 } } },
+      scales: {
+        x: { grid: { color: '#1a2535' }, ticks: { maxTicksLimit: 8, maxRotation: 0 } },
+        y: { grid: { color: '#1a2535' }, title: { display: false } },
+        y2: { position: 'right', grid: { display: false }, min: 0, max: 100,
+              title: { display: true, text: 'Score', color: '#ff3d5a', font: { size: 10 } } }
+      }
+    }
+  });
+}
+
+function initDonut() {
+  const ctx = document.getElementById('donutChart').getContext('2d');
+  donutChart = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: ['Normal', 'Interference', 'HW Failure', 'Intrusion', 'RF Pollution'],
+      datasets: [{ data: [1,0,0,0,0],
+        backgroundColor: ['#1a2535','#ff3d5a','#ffb300','#b04aff','#00e5ff'],
+        borderColor: '#060a0f', borderWidth: 3,
+        hoverBorderWidth: 1
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: '68%',
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 8, padding: 10, font: { size: 10 } } } }
+    }
+  });
+}
+
+// ── Data Fetching ──────────────────────────────────────────────────────────
+async function fetchStatus() {
+  const r = await fetch('/api/status');
+  const d = await r.json();
+  document.getElementById('t-readings').textContent = d.total_readings || 0;
+  document.getElementById('t-alerts').textContent = d.active_alerts || 0;
+  document.getElementById('t-devices').textContent = d.devices || 0;
+  document.getElementById('k-total').textContent = d.total_readings || 0;
+  document.getElementById('k-open').textContent = d.active_alerts || 0;
+
+  const badge = document.getElementById('modelStatusBadge');
+  if (d.model_ready) {
+    badge.className = 'model-status ready';
+    badge.innerHTML = '✓ MODELS READY';
+  }
+  const anomCount = d.recent_anomalies || 0;
+  const anomEl = document.getElementById('k-anom');
+  anomEl.textContent = anomCount;
+  const kpiA = document.getElementById('kpi-anomalies');
+  kpiA.className = 'kpi ' + (anomCount > 5 ? 'danger' : anomCount > 1 ? 'warn' : 'good');
+}
+
+async function fetchReadings() {
+  const r = await fetch('/api/readings?n=60');
+  const data = await r.json();
+  if (!data.length) return;
+
+  // Update device map
+  data.forEach(d => { deviceLatest[d.device_id] = d; });
+
+  // Update KPIs from last 20
+  const last20 = data.slice(-20);
+  const avgRSSI = (last20.reduce((s, d) => s + d.rssi, 0) / last20.length).toFixed(1);
+  const avgLat  = (last20.reduce((s, d) => s + d.latency, 0) / last20.length).toFixed(1);
+  document.getElementById('k-rssi').textContent = avgRSSI;
+  document.getElementById('k-lat').textContent  = avgLat;
+
+  const kpiR = document.getElementById('kpi-rssi');
+  kpiR.className = 'kpi ' + (parseFloat(avgRSSI) < -75 ? 'danger' : parseFloat(avgRSSI) < -65 ? 'warn' : '');
+  const kpiL = document.getElementById('kpi-latency');
+  kpiL.className = 'kpi ' + (parseFloat(avgLat) > 80 ? 'danger' : parseFloat(avgLat) > 30 ? 'warn' : '');
+
+  // Signal chart update
+  const labels = data.slice(-40).map(d => d.timestamp.slice(11,19));
+  const rssiArr = data.slice(-40).map(d => d.rssi.toFixed(1));
+  const snrArr  = data.slice(-40).map(d => d.snr.toFixed(1));
+  const scoreArr= data.slice(-40).map(d => d.prediction?.anomaly_score ?? 0);
+
+  signalChart.data.labels = labels;
+  signalChart.data.datasets[0].data = rssiArr;
+  signalChart.data.datasets[1].data = snrArr;
+  signalChart.data.datasets[2].data = scoreArr;
+  signalChart.update('none');
+
+  updateDeviceGrid();
+}
+
+async function fetchStats() {
+  const r = await fetch('/api/stats');
+  const d = await r.json();
+  if (!d.anomaly_types) return;
+
+  const typeMap = {
+    'Normal': d.severities?.normal || 0,
+    'Interference': d.anomaly_types?.interference || 0,
+    'HW Failure': d.anomaly_types?.hardware_failure || 0,
+    'Intrusion': d.anomaly_types?.intrusion || 0,
+    'RF Pollution': d.anomaly_types?.rf_pollution || 0,
+  };
+  donutChart.data.datasets[0].data = Object.values(typeMap);
+  donutChart.update('none');
+}
+
+async function fetchAlerts() {
+  const r = await fetch('/api/alerts');
+  alertsData = await r.json();
+  renderAlerts('alertFeedDash', alertsData.slice(0, 8));
+  renderAlerts('alertFeedFull', alertsData);
+}
+
+function renderAlerts(containerId, alerts) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  if (!alerts.length) { el.innerHTML = '<div style="color:var(--muted);font-family:var(--font-mono);font-size:12px;padding:16px;text-align:center">NO ALERTS — SYSTEM NOMINAL</div>'; return; }
+  el.innerHTML = alerts.map(a => `
+    <div class="alert-item ${a.severity} ${a.acknowledged ? 'acked' : ''}" id="alert-${a.id}" onclick="ackAlert('${a.id}')">
+      <span class="alert-badge badge-${a.severity}">${a.severity}</span>
+      <div class="alert-content">
+        <div class="alert-device">${a.device_id} · ${a.location}</div>
+        <div class="alert-type">${a.anomaly_type.replace('_',' ')}</div>
+        <div class="alert-meta">${a.timestamp.slice(0,19).replace('T',' ')} · Confidence: ${a.confidence}%${a.acknowledged ? ' · ✓ ACK' : ''}</div>
+      </div>
+      <div class="alert-score score-${a.severity}">${a.score}</div>
+      ${!a.acknowledged ? `<button class="ack-btn" onclick="event.stopPropagation();ackAlert('${a.id}')">ACK</button>` : ''}
+    </div>`).join('');
+}
+
+async function ackAlert(id) {
+  await fetch(`/api/alerts/acknowledge/${id}`, { method: 'POST' });
+  const el = document.getElementById('alert-' + id);
+  if (el) { el.classList.add('acked'); el.querySelector('.ack-btn')?.remove(); }
+  const a = alertsData.find(x => x.id === id);
+  if (a) a.acknowledged = true;
+}
+
+function updateDeviceGrid() {
+  const grid = document.getElementById('deviceGrid');
+  if (!grid) return;
+  grid.innerHTML = Object.values(deviceLatest).map(d => {
+    const pred = d.prediction;
+    const isAnom = pred?.is_anomaly;
+    return `
+    <div class="device-card ${isAnom ? 'anomaly' : 'normal'}">
+      <div class="dev-header">
+        <span class="dev-id">${d.device_id}</span>
+        <span class="dev-dot ${isAnom ? 'bad' : 'ok'}"></span>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">${d.device_type} · ${d.band} · ${d.location}</div>
+      <div class="dev-metric"><span>RSSI</span><span>${d.rssi?.toFixed(1)} dBm</span></div>
+      <div class="dev-metric"><span>SNR</span><span>${d.snr?.toFixed(1)} dB</span></div>
+      <div class="dev-metric"><span>Latency</span><span>${d.latency?.toFixed(1)} ms</span></div>
+      <div class="dev-metric"><span>Pkt Loss</span><span>${d.packet_loss?.toFixed(2)}%</span></div>
+      <div class="dev-metric"><span>Throughput</span><span>${d.throughput?.toFixed(1)} Mbps</span></div>
+      ${isAnom ? `<div style="margin-top:8px;font-family:var(--font-mono);font-size:10px;color:var(--red);text-transform:uppercase">⚡ ${pred.anomaly_type.replace('_',' ')} · Score: ${pred.anomaly_score}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+async function fetchModelInfo() {
+  const r = await fetch('/api/model/info');
+  const d = await r.json();
+  if (!d.ready) return;
+
+  // Feature importances
+  const fi = d.feature_importances;
+  const sorted = Object.entries(fi).sort((a, b) => b[1] - a[1]);
+  const maxVal = sorted[0][1];
+  document.getElementById('featImportances').innerHTML = sorted.map(([k, v]) => `
+    <div class="feat-bar">
+      <span class="feat-name">${k}</span>
+      <div class="feat-track"><div class="feat-fill" style="width:${(v/maxVal*100).toFixed(1)}%"></div></div>
+      <span class="feat-val">${(v*100).toFixed(1)}%</span>
+    </div>`).join('');
+
+  // Model meta
+  document.getElementById('modelMeta').innerHTML = `
+    <div style="margin-bottom:10px">
+      ${d.models.map(m => `<div>▸ ${m}</div>`).join('')}
+    </div>
+    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+      ANOMALY CLASSES:<br>
+      ${d.anomaly_classes.map(c => `<div style="color:var(--cyan)">  · ${c}</div>`).join('')}
+    </div>
+    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+      TRAINING SAMPLES: ${d.training_samples}<br>
+      CONTAMINATION: ${(d.contamination*100).toFixed(0)}%<br>
+      FEATURES: ${d.features.length}
+    </div>`;
+
+  // Classification report
+  const r2 = await fetch('/api/stats');
+  const stats = await r2.json();
+  if (stats.training_report) {
+    const rpt = stats.training_report;
+    let html = '<table style="border-collapse:collapse;width:100%"><tr>' +
+      ['Class','Precision','Recall','F1-Score','Support'].map(h => `<th style="padding:4px 10px;text-align:left;color:var(--cyan);border-bottom:1px solid var(--border2)">${h}</th>`).join('') + '</tr>';
+    for (const [cls, vals] of Object.entries(rpt)) {
+      if (typeof vals !== 'object' || !vals.precision) continue;
+      html += `<tr><td style="padding:3px 10px;color:var(--text)">${cls}</td>
+        <td style="padding:3px 10px">${vals.precision?.toFixed(3)}</td>
+        <td style="padding:3px 10px">${vals.recall?.toFixed(3)}</td>
+        <td style="padding:3px 10px">${vals['f1-score']?.toFixed(3)}</td>
+        <td style="padding:3px 10px">${vals.support}</td></tr>`;
+    }
+    html += '</table>';
+    document.getElementById('classReport').innerHTML = html;
+  }
+}
+
+// ── Inject Controls ────────────────────────────────────────────────────────
+async function toggleInject() {
+  injectActive = !injectActive;
+  await fetch('/api/inject', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ active: injectActive, type: injectType })
+  });
+  const btn = document.getElementById('injectToggle');
+  btn.textContent = injectActive ? '■ INJECT ON' : '▶ INJECT OFF';
+  btn.className = 'inject-btn ' + (injectActive ? 'active-btn' : '');
+}
+
+async function setType(type, el) {
+  injectType = type;
+  document.querySelectorAll('.type-btn').forEach(b => b.classList.remove('selected'));
+  el.classList.add('selected');
+  if (injectActive) {
+    await fetch('/api/inject', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ active: true, type })
+    });
+  }
+}
+
+// ── SSE Alerts ─────────────────────────────────────────────────────────────
+function connectSSE() {
+  const es = new EventSource('/stream/alerts');
+  es.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+    if (d.type === 'heartbeat' || d.type === 'connected') return;
+    alertsData.unshift(d);
+    if (alertsData.length > 200) alertsData.pop();
+    renderAlerts('alertFeedDash', alertsData.slice(0, 8));
+    if (currentView === 'alerts') renderAlerts('alertFeedFull', alertsData);
+    document.getElementById('t-alerts').textContent = alertsData.filter(a => !a.acknowledged).length;
+  };
+  es.onerror = () => setTimeout(connectSSE, 3000);
+}
+
+// ── Navigation ─────────────────────────────────────────────────────────────
+function showView(view, el) {
+  currentView = view;
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + view).classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  el.classList.add('active');
+  if (view === 'model') fetchModelInfo();
+  if (view === 'devices') updateDeviceGrid();
+  if (view === 'alerts') renderAlerts('alertFeedFull', alertsData);
+}
+
+// ── Poll Loop ──────────────────────────────────────────────────────────────
+async function tick() {
+  await Promise.all([fetchStatus(), fetchReadings(), fetchAlerts(), fetchStats()]);
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────
+initSignalChart();
+initDonut();
+connectSSE();
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>
